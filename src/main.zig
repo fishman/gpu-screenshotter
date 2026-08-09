@@ -43,9 +43,7 @@ fn run(allocator: std.mem.Allocator, args: std.process.Args) !void {
     var output_owned: ?[]const u8 = null;
     defer if (output_owned) |p| allocator.free(p);
     const output_path: []const u8 = if (output) |o| o else blk: {
-        var ts: std.os.linux.timespec = undefined;
-        _ = std.os.linux.clock_gettime(std.os.linux.CLOCK.REALTIME, &ts);
-        output_owned = try std.fmt.allocPrint(allocator, "screenshot-{d}.png", .{ts.sec});
+        output_owned = try defaultOutputPath(allocator);
         break :blk output_owned.?;
     };
 
@@ -96,13 +94,49 @@ fn run(allocator: std.mem.Allocator, args: std.process.Args) !void {
 fn printUsage() void {
     std.debug.print(
         \\usage: gpu-screenshotter [options]
-        \\  -o, --output <file>   output PNG file (default: screenshot-<timestamp>.png)
+        \\  -o, --output <file>   output PNG file (default: screenshot-<timestamp>.png in $XDG_SCREENSHOT_DIR or the current directory)
         \\      --cursor          embed the cursor in the capture
         \\      --window          capture a window (the portal shows a picker)
         \\  -h, --help            show this help
         \\
     , .{});
 }
+
+// screenshot folder pattern: $XDG_SCREENSHOT_DIR when set, else the current
+// directory; the folder is created if missing
+fn defaultOutputPath(allocator: std.mem.Allocator) ![]const u8 {
+    var ts: std.os.linux.timespec = undefined;
+    _ = std.os.linux.clock_gettime(std.os.linux.CLOCK.REALTIME, &ts);
+    const name = try std.fmt.allocPrint(allocator, "screenshot-{d}.png", .{ts.sec});
+
+    const dir = getEnv("XDG_SCREENSHOT_DIR") orelse return name;
+    if (dir.len == 0) return name;
+    const trimmed = std.mem.trimEnd(u8, dir, "/");
+    if (trimmed.len == 0) return name;
+
+    var threaded = std.Io.Threaded.init(allocator, .{});
+    const io = threaded.io();
+    std.Io.Dir.createDirPath(std.Io.Dir.cwd(), io, trimmed) catch {
+        std.log.warn("cannot create {s}, writing to the current directory", .{trimmed});
+        return name;
+    };
+    defer allocator.free(name);
+    return std.fmt.allocPrint(allocator, "{s}/{s}", .{ trimmed, name });
+}
+
+// borrowed lookup into the libc process environ
+fn getEnv(key: []const u8) ?[]const u8 {
+    var i: usize = 0;
+    while (environ[i]) |entry| : (i += 1) {
+        const e = std.mem.span(entry);
+        if (e.len > key.len and std.mem.eql(u8, e[0..key.len], key) and e[key.len] == '=') {
+            return e[key.len + 1 ..];
+        }
+    }
+    return null;
+}
+
+extern var environ: [*:null]?[*:0]u8;
 
 fn fourccForFormat(format: u32) ?u32 {
     return switch (format) {

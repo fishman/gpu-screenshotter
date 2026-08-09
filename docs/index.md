@@ -30,7 +30,8 @@ zig build test
 
 ```
 gpu-screenshotter [options]
-  -o, --output <file>   output PNG file (default: screenshot-<timestamp>.png)
+  -o, --output <file>   output PNG file (default: screenshot-<timestamp>.png in
+                        $XDG_SCREENSHOT_DIR or the current directory)
       --cursor          embed the cursor in the capture
       --window          capture a window (the portal shows a picker)
   -h, --help            show this help
