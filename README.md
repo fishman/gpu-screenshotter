@@ -13,7 +13,7 @@ screenshot pipeline.
 - Wayland session with xdg-desktop-portal + a ScreenCast implementation
   (xdg-desktop-portal-wlr, KDE, GNOME)
 - zig 0.16.0
-- System libs: dbus-1, pipewire-0.3, libspa, EGL, GLESv2
+- System libs: dbus-1, pipewire-0.3, libspa, EGL, GLESv2, wayland-client
 
 ## Build
 
@@ -39,3 +39,8 @@ gpu-screenshotter [options]
 3. DMA-BUF frames: EGL import -> GLES2 quad shader swizzles/alpha -> glReadPixels
 4. MemPtr frames: direct CPU conversion
 5. PNG written via std.compress.flate
+
+Screenshots keep the output's full physical resolution and declare its pixel
+density (pHYs chunk, pixels per meter from the output's mode and physical
+size). HiDPI-aware viewers display them at 1:1 screen pixels instead of
+scaling them up on a scaled display.

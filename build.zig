@@ -31,6 +31,7 @@ pub fn build(b: *std.Build) void {
     exe_mod.linkSystemLibrary("spa", .{});
     exe_mod.linkSystemLibrary("EGL", .{});
     exe_mod.linkSystemLibrary("GLESv2", .{});
+    exe_mod.linkSystemLibrary("wayland-client", .{});
 
     const exe = b.addExecutable(.{
         .name = "gpu-screenshotter",
@@ -41,7 +42,7 @@ pub fn build(b: *std.Build) void {
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
     if (b.args) |args| run_cmd.addArgs(args);
-    const run_step = b.step("run", "Run gpu-screenshoter");
+    const run_step = b.step("run", "Run gpu-screenshotter");
     run_step.dependOn(&run_cmd.step);
 
     const test_mod = b.createModule(.{

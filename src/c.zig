@@ -33,3 +33,8 @@ pub const gl = @cImport({
     @cInclude("GLES2/gl2.h");
     @cInclude("GLES2/gl2ext.h");
 });
+
+pub const wl = @cImport({
+    @cInclude("wayland-client-core.h");
+    @cInclude("wayland-client-protocol.h");
+});

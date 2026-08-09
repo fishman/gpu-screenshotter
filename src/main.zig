@@ -4,6 +4,7 @@ const dbus = @import("dbus.zig");
 const pw = @import("pipewire.zig");
 const egl = @import("egl.zig");
 const png = @import("png.zig");
+const wayland = @import("wayland.zig");
 
 pub fn main(init: std.process.Init.Minimal) void {
     var gpa = std.heap.DebugAllocator(.{}){};
@@ -48,6 +49,11 @@ fn run(allocator: std.mem.Allocator, args: std.process.Args) !void {
         break :blk output_owned.?;
     };
 
+    // output scale comes from the wayland output whose mode matches the
+    // captured size; unmatched sizes (windows, headless) keep scale 1
+    const outputs: []const wayland.Output = wayland.listOutputs(allocator) catch &.{};
+    defer wayland.freeOutputs(allocator, outputs);
+
     var portal = try dbus.Portal.init(allocator);
     defer portal.deinit();
     const session = try portal.createSession();
@@ -77,10 +83,12 @@ fn run(allocator: std.mem.Allocator, args: std.process.Args) !void {
         if (frame.dma_buf) "gpu" else "cpu",
     });
 
+    // window captures are not tied to an output, so no density is known
+    const density = if (window) null else outputDensity(outputs, frame.width, frame.height);
     if (frame.dma_buf)
-        try captureGpu(allocator, &frame, output_path)
+        try captureGpu(allocator, &frame, output_path, density)
     else
-        try captureCpu(allocator, &frame, output_path);
+        try captureCpu(allocator, &frame, output_path, density);
 
     std.log.info("wrote {s}", .{output_path});
 }
@@ -113,11 +121,29 @@ fn bytesPerPixel(format: u32) usize {
     };
 }
 
-fn writePng(allocator: std.mem.Allocator, path: []const u8, width: u32, height: u32, rgba: []const u8) !void {
+// pixels per meter of the captured output, from its mode and physical size;
+// matches the screen's own density, so the image displays 1:1 there
+fn outputDensity(outputs: []const wayland.Output, w: u32, h: u32) ?png.Density {
+    var match: ?wayland.Output = null;
+    for (outputs) |o| {
+        if (o.mode_width == w and o.mode_height == h) {
+            if (match != null) return null;
+            match = o;
+        }
+    }
+    const o = match orelse return null;
+    if (o.phys_width == 0 or o.phys_height == 0) return null;
+    return .{
+        .x = @intCast(@divTrunc(@as(u64, w) * 1000, o.phys_width)),
+        .y = @intCast(@divTrunc(@as(u64, h) * 1000, o.phys_height)),
+    };
+}
+
+fn writePng(allocator: std.mem.Allocator, path: []const u8, width: u32, height: u32, rgba: []const u8, density: ?png.Density) !void {
     var png_buf: std.ArrayList(u8) = .empty;
     defer png_buf.deinit(allocator);
     var png_writer = std.Io.Writer.Allocating.fromArrayList(allocator, &png_buf);
-    try png.write(allocator, &png_writer.writer, width, height, rgba);
+    try png.write(allocator, &png_writer.writer, width, height, rgba, density);
     png_buf = png_writer.toArrayList();
 
     // the Threaded io file writer wedges before issuing a syscall; create the
@@ -135,7 +161,8 @@ fn writePng(allocator: std.mem.Allocator, path: []const u8, width: u32, height: 
     }
 }
 
-fn captureGpu(allocator: std.mem.Allocator, frame: *pw.Frame, output_path: []const u8) !void {
+
+fn captureGpu(allocator: std.mem.Allocator, frame: *pw.Frame, output_path: []const u8, density: ?png.Density) !void {
     // ponytail: multi-plane (YUV etc) skipped; all our formats are single-plane
     if (frame.num_planes != 1) return error.UnsupportedPlanes;
     const fourcc_value = fourccForFormat(frame.format) orelse return error.UnsupportedFormat;
@@ -168,10 +195,10 @@ fn captureGpu(allocator: std.mem.Allocator, frame: *pw.Frame, output_path: []con
     } else {
         @memcpy(rgba, full);
     }
-    try writePng(allocator, output_path, w, h, rgba);
+    try writePng(allocator, output_path, w, h, rgba, density);
 }
 
-fn captureCpu(allocator: std.mem.Allocator, frame: *pw.Frame, output_path: []const u8) !void {
+fn captureCpu(allocator: std.mem.Allocator, frame: *pw.Frame, output_path: []const u8, density: ?png.Density) !void {
     const data = frame.data orelse return error.NoFrame;
     const format = frame.format;
     const bpp = bytesPerPixel(format);
@@ -207,5 +234,5 @@ fn captureCpu(allocator: std.mem.Allocator, frame: *pw.Frame, output_path: []con
             dst[x * 4 + 3] = if (x_alpha) 255 else a;
         }
     }
-    try writePng(allocator, output_path, w, h, rgba);
+    try writePng(allocator, output_path, w, h, rgba, density);
 }

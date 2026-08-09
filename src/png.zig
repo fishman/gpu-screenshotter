@@ -2,6 +2,8 @@ const std = @import("std");
 
 pub const Error = error{ InvalidSize, OutOfMemory };
 
+pub const Density = struct { x: u32, y: u32 };
+
 fn chunkCrc(chunk_type: []const u8, data: []const u8) u32 {
     var crc = std.hash.crc.Crc32.init();
     crc.update(chunk_type);
@@ -21,7 +23,9 @@ fn writeChunk(w: anytype, chunk_type: []const u8, data: []const u8) !void {
 }
 
 // ponytail: filter type 0 only; zlib does the heavy lifting, fine for screenshots
-pub fn write(allocator: std.mem.Allocator, w: anytype, width: u32, height: u32, rgba: []const u8) !void {
+// density declares pixels per meter, so HiDPI-aware viewers display the image
+// at the screen's physical size instead of upscaling it
+pub fn write(allocator: std.mem.Allocator, w: anytype, width: u32, height: u32, rgba: []const u8, density: ?Density) !void {
     if (rgba.len != @as(usize, width) * @as(usize, height) * 4) return error.InvalidSize;
 
     try w.writeAll(&[_]u8{ 137, 80, 78, 71, 13, 10, 26, 10 });
@@ -35,6 +39,14 @@ pub fn write(allocator: std.mem.Allocator, w: anytype, width: u32, height: u32, 
     ihdr[11] = 0; // filter
     ihdr[12] = 0; // interlace
     try writeChunk(w, "IHDR", &ihdr);
+
+    if (density) |d| {
+        var phys: [9]u8 = undefined;
+        std.mem.writeInt(u32, phys[0..4], d.x, .big);
+        std.mem.writeInt(u32, phys[4..8], d.y, .big);
+        phys[8] = 1; // unit: pixels per meter
+        try writeChunk(w, "pHYs", &phys);
+    }
 
     const row_bytes = @as(usize, width) * 4;
     const scanlines = try allocator.alloc(u8, (row_bytes + 1) * @as(usize, height));
@@ -75,7 +87,7 @@ test "png round-trip" {
 
     var buf: std.ArrayList(u8) = .empty;
     var w_out = std.Io.Writer.Allocating.fromArrayList(allocator, &buf);
-    try write(allocator, &w_out.writer, w, h, &pixels);
+    try write(allocator, &w_out.writer, w, h, &pixels, .{ .x = 7420, .y = 7420 });
     buf = w_out.toArrayList();
     defer buf.deinit(allocator);
 
@@ -87,6 +99,7 @@ test "png round-trip" {
     defer idat.deinit(allocator);
     var seen_ihdr = false;
     var seen_iend = false;
+    var seen_phys = false;
     while (pos + 12 <= data.len) {
         const len = std.mem.readInt(u32, data[pos..][0..4], .big);
         const chunk_type = data[pos + 4 ..][0..4];
@@ -99,6 +112,11 @@ test "png round-trip" {
             try std.testing.expectEqual(h, std.mem.readInt(u32, chunk_data[4..8], .big));
             try std.testing.expectEqual(@as(u8, 8), chunk_data[8]);
             try std.testing.expectEqual(@as(u8, 6), chunk_data[9]);
+        } else if (std.mem.eql(u8, chunk_type, "pHYs")) {
+            seen_phys = true;
+            try std.testing.expectEqual(@as(u32, 7420), std.mem.readInt(u32, chunk_data[0..4], .big));
+            try std.testing.expectEqual(@as(u32, 7420), std.mem.readInt(u32, chunk_data[4..8], .big));
+            try std.testing.expectEqual(@as(u8, 1), chunk_data[8]);
         } else if (std.mem.eql(u8, chunk_type, "IDAT")) {
             try idat.appendSlice(allocator, chunk_data);
         } else if (std.mem.eql(u8, chunk_type, "IEND")) {
@@ -106,7 +124,7 @@ test "png round-trip" {
         }
         pos += 12 + len;
     }
-    try std.testing.expect(seen_ihdr and seen_iend);
+    try std.testing.expect(seen_ihdr and seen_iend and seen_phys);
 
     var r = std.Io.Reader.fixed(idat.items);
     var dec_buf: [std.compress.flate.max_window_len * 2]u8 = undefined;

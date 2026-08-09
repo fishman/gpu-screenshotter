@@ -102,7 +102,7 @@ pub const Capture = struct {
         };
         const dict = c.struct_spa_dict{ .n_items = props_items.len, .items = @ptrCast(&props_items) };
         const props = c.pw_properties_new_dict(&dict) orelse return error.OutOfMemory;
-        const stream = c.pw_stream_new(core, "gpu-screenshoter", props) orelse return error.OutOfMemory;
+        const stream = c.pw_stream_new(core, "gpu-screenshotter", props) orelse return error.OutOfMemory;
 
         self.* = Capture{
             .allocator = allocator,
