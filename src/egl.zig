@@ -273,13 +273,7 @@ fn compileShader(shader_type: gl.GLenum, source: []const u8) !gl.GLuint {
     gl.glCompileShader(shader);
     var ok: gl.GLint = 0;
     gl.glGetShaderiv(shader, gl.GL_COMPILE_STATUS, &ok);
-    if (ok == 0) {
-        var log_buf: [1024]u8 = undefined;
-        var log_len: gl.GLsizei = 0;
-        gl.glGetShaderInfoLog(shader, @intCast(log_buf.len), &log_len, &log_buf);
-        std.log.err("shader compile failed: {s}", .{log_buf[0..@intCast(@max(log_len, 0))]});
-        return error.ShaderFailed;
-    }
+    try checkGlLog(ok, gl.glGetShaderInfoLog, shader, "shader compile");
     return shader;
 }
 
@@ -296,13 +290,15 @@ fn compileProgram(vertex_source: []const u8, fragment_source: []const u8) !gl.GL
     gl.glLinkProgram(program);
     var ok: gl.GLint = 0;
     gl.glGetProgramiv(program, gl.GL_LINK_STATUS, &ok);
-    if (ok == 0) {
-        var log_buf: [1024]u8 = undefined;
-        var log_len: gl.GLsizei = 0;
-        gl.glGetProgramInfoLog(program, @intCast(log_buf.len), &log_len, &log_buf);
-        std.log.err("program link failed: {s}", .{log_buf[0..@intCast(@max(log_len, 0))]});
-        gl.glDeleteProgram(program);
-        return error.ShaderFailed;
-    }
+    try checkGlLog(ok, gl.glGetProgramInfoLog, program, "program link");
     return program;
+}
+
+fn checkGlLog(ok: gl.GLint, get_log: *const fn (gl.GLuint, gl.GLsizei, *gl.GLsizei, [*]u8) callconv(.c) void, handle: gl.GLuint, what: []const u8) !void {
+    if (ok != 0) return;
+    var log_buf: [1024]u8 = undefined;
+    var log_len: gl.GLsizei = 0;
+    get_log(handle, @intCast(log_buf.len), &log_len, &log_buf);
+    std.log.err("{s} failed: {s}", .{ what, log_buf[0..@intCast(@max(log_len, 0))] });
+    return error.ShaderFailed;
 }

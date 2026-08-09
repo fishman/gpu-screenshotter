@@ -123,6 +123,10 @@ fn bytesPerPixel(format: u32) usize {
 
 // pixels per meter of the captured output, from its mode and physical size;
 // matches the screen's own density, so the image displays 1:1 there
+fn captureSize(frame: *const pw.Frame) struct { w: u32, h: u32 } {
+    return .{ .w = if (frame.crop) |cr| cr.width else frame.width, .h = if (frame.crop) |cr| cr.height else frame.height };
+}
+
 fn outputDensity(outputs: []const wayland.Output, w: u32, h: u32) ?png.Density {
     var match: ?wayland.Output = null;
     for (outputs) |o| {
@@ -176,26 +180,25 @@ fn captureGpu(allocator: std.mem.Allocator, frame: *pw.Frame, output_path: []con
     defer allocator.free(full);
     try egl_ctx.capture(frame.planes[0], fourcc_value, frame.modifier, frame.has_modifier, frame.width, frame.height, frame.y_flip, swap, x_alpha, full);
 
-    const w: u32 = if (frame.crop) |cr| cr.width else frame.width;
-    const h: u32 = if (frame.crop) |cr| cr.height else frame.height;
-    const rgba = try allocator.alloc(u8, @as(usize, w) * @as(usize, h) * 4);
+    const size = captureSize(frame);
+    const rgba = try allocator.alloc(u8, @as(usize, size.w) * @as(usize, size.h) * 4);
     defer allocator.free(rgba);
     if (frame.crop) |cr| {
         var r: u32 = 0;
-        while (r < h) : (r += 1) {
+        while (r < size.h) : (r += 1) {
             // readback is flipped if the buffer was; the crop region is in
             // buffer coordinates, so mirror it when flipped
             const src_row: usize = if (frame.y_flip)
                 @as(usize, frame.height) - cr.y - cr.height + r
             else
                 @as(usize, cr.y) + r;
-            const src = full[src_row * frame.width * 4 + cr.x * 4 ..][0 .. w * 4];
-            @memcpy(rgba[r * w * 4 ..][0..w * 4], src);
+            const src = full[src_row * frame.width * 4 + cr.x * 4 ..][0 .. size.w * 4];
+            @memcpy(rgba[r * size.w * 4 ..][0..size.w * 4], src);
         }
     } else {
         @memcpy(rgba, full);
     }
-    try writePng(allocator, output_path, w, h, rgba, density);
+    try writePng(allocator, output_path, size.w, size.h, rgba, density);
 }
 
 fn captureCpu(allocator: std.mem.Allocator, frame: *pw.Frame, output_path: []const u8, density: ?png.Density) !void {
@@ -206,20 +209,19 @@ fn captureCpu(allocator: std.mem.Allocator, frame: *pw.Frame, output_path: []con
     const x_alpha = swap or format == c.pw.SPA_VIDEO_FORMAT_RGBx or format == c.pw.SPA_VIDEO_FORMAT_RGB;
     const stride: usize = if (frame.stride > 0) @intCast(frame.stride) else @as(usize, frame.width) * bpp;
 
-    const w: u32 = if (frame.crop) |cr| cr.width else frame.width;
-    const h: u32 = if (frame.crop) |cr| cr.height else frame.height;
-    const rgba = try allocator.alloc(u8, @as(usize, w) * @as(usize, h) * 4);
+    const size = captureSize(frame);
+    const rgba = try allocator.alloc(u8, @as(usize, size.w) * @as(usize, size.h) * 4);
     defer allocator.free(rgba);
 
     var r: u32 = 0;
-    while (r < h) : (r += 1) {
+    while (r < size.h) : (r += 1) {
         const base: usize = if (frame.crop) |cr| cr.y else 0;
         const x0: usize = if (frame.crop) |cr| cr.x else 0;
-        const src_row: usize = if (frame.y_flip) base + h - 1 - r else base + r;
+        const src_row: usize = if (frame.y_flip) base + size.h - 1 - r else base + r;
         const src = data[src_row * stride ..];
-        const dst = rgba[r * w * 4 ..][0 .. w * 4];
+        const dst = rgba[r * size.w * 4 ..][0 .. size.w * 4];
         var x: usize = 0;
-        while (x < w) : (x += 1) {
+        while (x < size.w) : (x += 1) {
             const p = src[(x0 + x) * bpp ..];
             const a = if (bpp == 4) p[3] else 255;
             if (swap) {
@@ -234,5 +236,5 @@ fn captureCpu(allocator: std.mem.Allocator, frame: *pw.Frame, output_path: []con
             dst[x * 4 + 3] = if (x_alpha) 255 else a;
         }
     }
-    try writePng(allocator, output_path, w, h, rgba, density);
+    try writePng(allocator, output_path, size.w, size.h, rgba, density);
 }
