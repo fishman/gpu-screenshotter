@@ -1,0 +1,11 @@
+.{
+    .name = .gpu_screenshotter,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.16.0",
+    .fingerprint = 0x283c51d311212787,
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}
